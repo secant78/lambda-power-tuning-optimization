@@ -1,0 +1,161 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "Assignment 16 - Lambda Power Tuning & Optimization Infrastructure"
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: lambda-power-tuning
+
+  ObjectCount:
+    Type: Number
+    Default: 1000
+
+  LambdaMemorySize:
+    Type: Number
+    Default: 128
+    AllowedValues: [128, 256, 512, 1024]
+    Description: Memory size for the Lambda function (MB)
+
+Resources:
+
+  # ── S3 Bucket ─────────────────────────────────────────────────────────────
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-data-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
+
+  # ── DynamoDB Table ────────────────────────────────────────────────────────
+  ResultsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-results"
+      BillingMode: PAY_PER_REQUEST       # on-demand — no capacity planning needed
+      TableClass: STANDARD
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      AttributeDefinitions:
+        - AttributeName: record_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: record_id
+          KeyType: HASH
+
+  # ── IAM Role ──────────────────────────────────────────────────────────────
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-lambda-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
+      Policies:
+        - PolicyName: S3DynamoDBAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !GetAtt DataBucket.Arn
+                  - !Sub "${DataBucket.Arn}/*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:BatchWriteItem
+                  - dynamodb:GetItem
+                  - dynamodb:Scan
+                Resource: !GetAtt ResultsTable.Arn
+
+  # ── Lambda (Unoptimized — 128 MB) ─────────────────────────────────────────
+  LambdaUnoptimized:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-unoptimized"
+      Description: "Baseline: individual S3 reads, individual DynamoDB writes, 128 MB"
+      Runtime: python3.12
+      Handler: lambda_unoptimized.handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      MemorySize: 128
+      Timeout: 900
+      TracingConfig:
+        Mode: Active                      # X-Ray enabled
+      Environment:
+        Variables:
+          S3_BUCKET: !Ref DataBucket
+          DYNAMODB_TABLE: !Ref ResultsTable
+          OBJECT_PREFIX: "data/"
+          OBJECT_COUNT: !Ref ObjectCount
+      Code:
+        ZipFile: |
+          # placeholder — deploy with SAM or zip upload
+          def handler(event, context): pass
+
+  # ── Lambda (Optimized — configurable memory) ──────────────────────────────
+  LambdaOptimized:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-optimized-${LambdaMemorySize}mb"
+      Description: "Optimized: connection pooling, ThreadPoolExecutor, BatchWriteItem"
+      Runtime: python3.12
+      Handler: lambda_optimized.handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      MemorySize: !Ref LambdaMemorySize
+      Timeout: 300
+      TracingConfig:
+        Mode: Active                      # X-Ray enabled
+      Environment:
+        Variables:
+          S3_BUCKET: !Ref DataBucket
+          DYNAMODB_TABLE: !Ref ResultsTable
+          OBJECT_PREFIX: "data/"
+          OBJECT_COUNT: !Ref ObjectCount
+          MAX_WORKERS: "50"
+      Code:
+        ZipFile: |
+          # placeholder — deploy with SAM or zip upload
+          def handler(event, context): pass
+
+  # ── CloudWatch Log Groups (explicit, with 7-day retention) ────────────────
+  LogGroupUnoptimized:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${LambdaUnoptimized}"
+      RetentionInDays: 7
+
+  LogGroupOptimized:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${LambdaOptimized}"
+      RetentionInDays: 7
+
+Outputs:
+  BucketName:
+    Description: S3 data bucket
+    Value: !Ref DataBucket
+    Export:
+      Name: !Sub "${ProjectName}-bucket"
+
+  TableName:
+    Description: DynamoDB results table
+    Value: !Ref ResultsTable
+    Export:
+      Name: !Sub "${ProjectName}-table"
+
+  UnoptimizedFunctionArn:
+    Description: ARN of the unoptimized Lambda
+    Value: !GetAtt LambdaUnoptimized.Arn
+
+  OptimizedFunctionArn:
+    Description: ARN of the optimized Lambda
+    Value: !GetAtt LambdaOptimized.Arn

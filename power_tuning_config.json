@@ -1,0 +1,34 @@
+{
+  "_comment": "AWS Lambda Power Tuning state machine input (alexcasalboni/aws-lambda-power-tuning)",
+  "_docs": "Deploy the SAR app first: https://serverlessrepo.aws.amazon.com/applications/arn:aws:serverlessrepo:us-east-1:451282441545:applications~aws-lambda-power-tuning",
+
+  "lambdaARN": "REPLACE_WITH_YOUR_OPTIMIZED_LAMBDA_ARN",
+  "powerValues": [128, 256, 512, 1024],
+  "num": 10,
+  "payload": {},
+  "parallelInvocation": false,
+  "strategy": "cost",
+
+  "_strategy_options": {
+    "cost":    "Minimize cost (GB-second spend) — best for bursty/infrequent workloads",
+    "speed":   "Minimize execution time — best for latency-sensitive workloads",
+    "balanced": "Minimize cost * duration product — balanced trade-off"
+  },
+
+  "visualization": true,
+
+  "preProcessorARN":  null,
+  "postProcessorARN": null,
+
+  "_how_to_run": [
+    "1. Deploy Lambda Power Tuning SAR app in your account",
+    "2. Replace lambdaARN above with your actual function ARN",
+    "3. Start execution:",
+    "   aws stepfunctions start-execution \\",
+    "     --state-machine-arn arn:aws:states:REGION:ACCOUNT:stateMachine:powerTuningStateMachine \\",
+    "     --input file://power_tuning_config.json",
+    "4. Wait for execution to complete (check Step Functions console)",
+    "5. Copy the visualization URL from the execution output",
+    "6. Open in browser — shows cost vs speed curve across memory sizes"
+  ]
+}
